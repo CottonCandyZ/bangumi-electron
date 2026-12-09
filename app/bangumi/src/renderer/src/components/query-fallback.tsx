@@ -7,6 +7,7 @@ import {
   WebVerificationRequiredError,
 } from '@renderer/data/fetch/config/web-access'
 import { useBangumiWebVerification } from '@renderer/data/hooks/web-verification'
+import { Images, RotateCw } from 'lucide-react'
 
 const layoutClasses = {
   card: '',
@@ -22,12 +23,13 @@ export function QueryFallback({
   error?: unknown
   onRetry?: () => unknown
   label?: string
-  layout?: 'card' | 'panel'
+  layout?: 'card' | 'panel' | 'banner'
 }) {
   const online = useOnline()
   const requiresVerification = isWebVerificationRequiredError(error)
   const unavailable = !online || isNetworkUnavailableError(error)
   const notFound = isNotFoundError(error)
+  const banner = layout === 'banner'
   const message = getFallbackMessage({
     online,
     unavailable,
@@ -35,6 +37,33 @@ export function QueryFallback({
     error,
     label,
   })
+  const retry = <RetryAction error={error} online={online} onRetry={onRetry} banner={banner} />
+
+  if (banner) {
+    return (
+      <div
+        role="status"
+        data-query-fallback
+        className="bg-muted/40 @container flex h-full items-center justify-center rounded-[32px] border px-6 py-6"
+      >
+        <div className="flex w-full max-w-md flex-col items-center gap-4 text-center @min-[440px]:flex-row @min-[440px]:text-left">
+          <div className="border-border/70 bg-background/80 text-muted-foreground grid size-12 shrink-0 place-items-center rounded-2xl border">
+            <Images aria-hidden className="size-5" />
+          </div>
+          <div className="min-w-0 @min-[440px]:flex-1">
+            <p className="text-foreground text-base font-semibold">{message.title}</p>
+            {unavailable || notFound || requiresVerification || !onRetry ? (
+              <p className="text-muted-foreground mt-1 text-sm leading-relaxed">
+                {message.description}
+              </p>
+            ) : null}
+          </div>
+          {retry}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div
       role="status"
@@ -46,22 +75,42 @@ export function QueryFallback({
     >
       <p>{message.title}</p>
       <p className="text-xs">{message.description}</p>
-      {requiresVerification ? (
-        <WebVerificationRetry error={error} online={online} onRetry={onRetry} />
-      ) : onRetry && !notFound ? (
-        <Button
-          size="sm"
-          className="h-7 px-2.5"
-          variant="outline"
-          disabled={!online}
-          onClick={() => {
-            void onRetry()
-          }}
-        >
-          {online ? '重试' : '等待联网'}
-        </Button>
-      ) : null}
+      {retry}
     </div>
+  )
+}
+
+function RetryAction({
+  error,
+  online,
+  onRetry,
+  banner,
+}: {
+  error: unknown
+  online: boolean
+  onRetry?: () => unknown
+  banner: boolean
+}) {
+  const className = banner ? 'h-11 shrink-0 rounded-xl px-4 text-sm' : 'h-7 px-2.5'
+  if (isWebVerificationRequiredError(error))
+    return (
+      <WebVerificationRetry error={error} online={online} onRetry={onRetry} className={className} />
+    )
+  if (!onRetry || isNotFoundError(error)) return null
+
+  return (
+    <Button
+      size="sm"
+      className={className}
+      variant="outline"
+      disabled={!online}
+      onClick={() => {
+        void onRetry()
+      }}
+    >
+      {banner && online ? <RotateCw aria-hidden className="size-4" /> : null}
+      {online ? '重试' : '等待联网'}
+    </Button>
   )
 }
 
@@ -69,10 +118,12 @@ function WebVerificationRetry({
   error,
   online,
   onRetry,
+  className,
 }: {
   error: unknown
   online: boolean
   onRetry?: () => unknown
+  className: string
 }) {
   const verification = useBangumiWebVerification(
     'anime',
@@ -82,7 +133,7 @@ function WebVerificationRetry({
   return (
     <Button
       size="sm"
-      className="h-7 px-2.5"
+      className={className}
       variant="outline"
       disabled={!online || verification.isPending}
       onClick={() => {

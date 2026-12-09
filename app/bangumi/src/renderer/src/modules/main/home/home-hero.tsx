@@ -1,6 +1,5 @@
-import type { Subject } from '@renderer/data/types/subject'
 import type { SectionPath } from '@renderer/data/types/web'
-import { CategoryHero } from '@renderer/modules/main/category/hero'
+import { CategoryHero, type HeroSubject } from '@renderer/modules/main/category/hero'
 import { useTrendingSubjects } from '@renderer/modules/main/category/use-trending-subjects'
 import { SUBJECT_TYPE_MAP } from '@renderer/lib/utils/map'
 import { userIdAtom } from '@renderer/state/session'
@@ -22,18 +21,17 @@ export const HOME_HERO_QUOTA = {
 export function HomeHero() {
   const userId = useAtomValue(userIdAtom)
   const lists = [
-    useTrendingSubjects('anime', HOME_HERO_QUOTA.anime),
-    useTrendingSubjects('game', HOME_HERO_QUOTA.game),
-    useTrendingSubjects('book', HOME_HERO_QUOTA.book),
-    useTrendingSubjects('music', HOME_HERO_QUOTA.music),
-    useTrendingSubjects('real', HOME_HERO_QUOTA.real),
+    useTrendingSubjects('anime', HOME_HERO_QUOTA.anime, { showPreviews: true }),
+    useTrendingSubjects('game', HOME_HERO_QUOTA.game, { showPreviews: true }),
+    useTrendingSubjects('book', HOME_HERO_QUOTA.book, { showPreviews: true }),
+    useTrendingSubjects('music', HOME_HERO_QUOTA.music, { showPreviews: true }),
+    useTrendingSubjects('real', HOME_HERO_QUOTA.real, { showPreviews: true }),
   ]
 
-  // Lay out once every category has either settled its head or given up.
   const settled = lists.every((list) => list.heroSubjects !== undefined || list.failed)
   const heads = lists.map((list) => list.heroSubjects ?? [])
   const ranks = new Map<number, number>()
-  const subjects: Subject[] = []
+  const subjects: HeroSubject[] = []
   // Round-robin so neighbouring slides come from different categories.
   for (let round = 0; heads.some((head) => round < head.length); round++) {
     for (const head of heads) {
@@ -48,12 +46,13 @@ export function HomeHero() {
     <CategoryHero
       key={userId ?? 'guest'}
       name="条目"
-      subjects={settled ? subjects : undefined}
-      failed={lists.every((list) => list.failed)}
+      subjects={subjects.length || settled ? subjects : undefined}
+      failed={settled && lists.some((list) => list.failed)}
       error={lists.find((list) => list.error)?.error}
       onRetry={() => Promise.all(lists.map((list) => list.refetch()))}
       getBadge={(subject) => `${SUBJECT_TYPE_MAP[subject.type]}热门 #${ranks.get(subject.id) ?? 1}`}
       keepPreviousData
+      preloadImages={false}
     />
   )
 }

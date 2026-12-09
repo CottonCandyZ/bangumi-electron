@@ -31,7 +31,10 @@ export async function getTrendingSubjects({
   } while (response.data.length === 0 && nextOffset < response.total)
 
   return {
-    data: response.data.map(({ subject }) => ({ SubjectId: String(subject.id) })),
+    data: response.data.map(({ subject: { id, type, name, nameCN, images, rating, nsfw } }) => ({
+      SubjectId: String(id),
+      subject: { id, type, name, nameCN, images, rating, nsfw },
+    })),
     nextOffset: nextOffset < response.total ? nextOffset : undefined,
   }
 }

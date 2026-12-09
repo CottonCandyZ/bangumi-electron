@@ -13,7 +13,9 @@ export function useTopListQuery(sectionPath: SectionPath) {
   const apiQuery = useQuery({
     queryKey: ['SectionTrendsApiV1', sectionPath, userId],
     queryFn: ({ signal }) => getTrendingSubjects({ sectionPath, signal }),
-    staleTime: TRENDING_STALE_TIME,
+    // Refresh persisted ID-only pages while retaining their offline fallback.
+    staleTime: (query) =>
+      query.state.data?.data.some((item) => !item.subject) ? 0 : TRENDING_STALE_TIME,
     select: (page) => page.data,
   })
 

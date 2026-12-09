@@ -65,13 +65,26 @@ test.each([
 ] as const)(
   '%s uses the matching API category and preserves server ranking',
   async (sectionPath, type) => {
+    const first = {
+      id: 42,
+      type,
+      name: 'Preview',
+      nameCN: '预览条目',
+      nsfw: false,
+      images: { common: '/cover.jpg' },
+      rating: { score: 8, rank: 10, total: 200 },
+    }
+    const second = { ...first, id: 1 }
     mocks.api.mockResolvedValue({
       total: 2,
-      data: [{ subject: { id: 42 } }, { subject: { id: 1 } }],
+      data: [{ subject: first }, { subject: second }],
     })
     const signal = new AbortController().signal
     expect(await getTrendingSubjects({ sectionPath, signal })).toEqual({
-      data: [{ SubjectId: '42' }, { SubjectId: '1' }],
+      data: [
+        { SubjectId: '42', subject: first },
+        { SubjectId: '1', subject: second },
+      ],
       nextOffset: undefined,
     })
     expect(mocks.api).toHaveBeenCalledWith('/p1/trending/subjects', {
@@ -92,7 +105,10 @@ test('filtered pages advance by the requested limit and empty pages cannot stall
   expect(query.hasNextPage).toBe(true)
   await query.fetchNextPage()
   query = readHook(() => useTrendsInfiniteQuery('game'))
-  expect(query.data?.pages).toEqual([[{ SubjectId: '10' }], [{ SubjectId: '99' }]])
+  expect(query.data?.pages.map((page) => page.map((item) => item.SubjectId))).toEqual([
+    ['10'],
+    ['99'],
+  ])
   expect(query.hasNextPage).toBe(false)
   expect(mocks.api.mock.calls.map(([, options]) => options.query.offset)).toEqual([0, 24, 48])
 })
@@ -111,13 +127,13 @@ test('API refresh works while webpage verification is pending and never falls ba
   mocks.api.mockResolvedValue({ total: 1, data: [{ subject: { id: 42 } }] })
   let query = readHook(() => useTopListQuery('anime'))
   await query.refetch()
-  expect(readHook(() => useTopListQuery('anime')).data).toEqual([{ SubjectId: '42' }])
+  expect(readHook(() => useTopListQuery('anime')).data).toMatchObject([{ SubjectId: '42' }])
 
   mocks.api.mockRejectedValue(new Error('API unavailable'))
   await query.refetch()
   query = readHook(() => useTopListQuery('anime'))
   expect(query.isError).toBe(true)
-  expect(query.data).toEqual([{ SubjectId: '42' }])
+  expect(query.data).toMatchObject([{ SubjectId: '42' }])
   expect(mocks.web).not.toHaveBeenCalled()
 })
 

@@ -21,12 +21,22 @@ const PRELOAD_TIMEOUT = 1500
 const categoryGutter = (width: number) => Math.min(48, Math.max(16, width * 0.025))
 
 // The cover reaches 440 CSS pixels tall, so a 400px thumbnail is too small on high-DPI screens.
-const coverSource = (subject: Subject) =>
-  subject.images.large || subject.images.medium || subject.images.common
+const coverSource = ({ images }: HeroSubject) =>
+  images.large || images.medium || images.common || images.small || images.grid
 // The backdrop is blurred heavily, so a small source looks the same and decodes far faster.
-const backdropSource = (subject: Subject) => subject.images.small || subject.images.common
+const backdropSource = ({ images }: HeroSubject) => images.small || images.grid || images.common
 
-type GetBadge = (subject: Subject, index: number) => string
+export type HeroSubject = Pick<Subject, 'id' | 'name' | 'name_cn' | 'type'> &
+  Partial<
+    Pick<
+      Subject,
+      'date' | 'platform' | 'summary' | 'tags' | 'rating' | 'total_episodes' | 'eps' | 'volumes'
+    >
+  > & {
+    images: Partial<Subject['images']>
+  }
+
+type GetBadge = (subject: HeroSubject, index: number) => string
 const defaultBadge: GetBadge = (_subject, index) => `热门 #${index + 1}`
 
 export function CategoryHero({
@@ -38,26 +48,30 @@ export function CategoryHero({
   onRetry,
   getBadge = defaultBadge,
   keepPreviousData = false,
+  preloadImages = true,
 }: {
   name: string
   /** Omit for a mix of categories; covers then use the portrait ratio. */
   sectionPath?: SectionPath
-  /** Pass `undefined` until the list is settled, so the carousel lays out once. */
-  subjects: Subject[] | undefined
+  subjects: HeroSubject[] | undefined
   failed: boolean
   error?: unknown
   onRetry: () => unknown
   getBadge?: GetBadge
   keepPreviousData?: boolean
+  preloadImages?: boolean
 }) {
   const coverRatio = sectionPath === 'music' ? 1 : 2 / 3
-  const displayed = useHeroSlides({ subjects, getBadge, failed, keepPreviousData })
+  const displayed = useHeroSlides({ subjects, getBadge, failed, keepPreviousData, preloadImages })
 
   if (!displayed) {
     if (failed && !subjects?.length) {
       return (
-        <div className={cn('@container flex items-center', heroHeight)}>
-          <QueryFallback label={`热门${name}`} error={error} onRetry={onRetry} />
+        <div className="@container">
+          <div className={heroHeight}>
+            <QueryFallback layout="banner" label={`热门${name}`} error={error} onRetry={onRetry} />
+          </div>
+          <div className="mt-3 h-1.5" />
         </div>
       )
     }
@@ -111,15 +125,20 @@ function useHeroSlides({
   getBadge,
   failed,
   keepPreviousData,
+  preloadImages,
 }: {
-  subjects: Subject[] | undefined
+  subjects: HeroSubject[] | undefined
   getBadge: GetBadge
   failed: boolean
   keepPreviousData: boolean
+  preloadImages: boolean
 }) {
-  const imagesReady = usePreloadedImages(
-    subjects?.flatMap((subject) => [coverSource(subject), backdropSource(subject)]),
+  const preloaded = usePreloadedImages(
+    preloadImages
+      ? subjects?.flatMap((subject) => [coverSource(subject), backdropSource(subject)])
+      : undefined,
   )
+  const imagesReady = !preloadImages || preloaded
   const current = subjects?.length && imagesReady ? { subjects, getBadge } : undefined
   const [previous, setPrevious] = useState<typeof current>()
   if (!keepPreviousData) return current
@@ -137,7 +156,7 @@ function useHeroSlides({
 const preloadedKeys = new Set<string>()
 
 /** Decodes every image up front so the first frame of the carousel is complete. */
-function usePreloadedImages(sources: string[] | undefined) {
+function usePreloadedImages(sources: (string | undefined)[] | undefined) {
   const key = sources?.join('\n')
   const [readyKey, setReadyKey] = useState<string>()
   // A skeleton on the way back would leave the cover's view transition nothing to land on.
@@ -170,7 +189,7 @@ const HeroSlide = memo(function HeroSlide({
   containCover,
   selected,
 }: {
-  subject: Subject
+  subject: HeroSubject
   badge: string
   containCover: boolean
   selected: boolean
@@ -179,6 +198,7 @@ const HeroSlide = memo(function HeroSlide({
   const backdrop = backdropSource(subject)
   const date = subject.date ? dayjs(subject.date) : null
   const episodeCount = subject.total_episodes || subject.eps
+  const { rating } = subject
   const meta = [
     date?.isValid() ? date.format('YYYY 年 M 月') : null,
     subject.platform || null,
@@ -238,6 +258,7 @@ const HeroSlide = memo(function HeroSlide({
         >
           <HeroImage
             src={coverSource(subject)}
+            selected={selected}
             className={cn(
               'size-full object-cover',
               containCover && 'rounded-2xl shadow-2xl shadow-black/50',
@@ -251,9 +272,9 @@ const HeroSlide = memo(function HeroSlide({
           style={{ opacity: 1 }}
         >
           <span className="line-clamp-2 text-sm leading-snug font-semibold">{title}</span>
-          {subject.rating.score > 0 && (
+          {rating && rating.score > 0 && (
             <span className="flex items-center gap-1 text-xs font-semibold text-amber-300">
-              {subject.rating.score.toFixed(1)}
+              {rating.score.toFixed(1)}
               <span className="i-mingcute-star-fill text-[0.65rem]" />
             </span>
           )}
@@ -273,8 +294,8 @@ const HeroSlide = memo(function HeroSlide({
       >
         <div className="flex items-center gap-2 text-xs font-medium">
           <span className="rounded-md bg-rose-500/90 px-1.5 py-0.5">{badge}</span>
-          {subject.rating.rank > 0 && (
-            <span className="rounded-md bg-white/15 px-1.5 py-0.5">排名 {subject.rating.rank}</span>
+          {rating && rating.rank > 0 && (
+            <span className="rounded-md bg-white/15 px-1.5 py-0.5">排名 {rating.rank}</span>
           )}
         </div>
         <h3 className="line-clamp-2 text-[clamp(1.25rem,2.2cqi,1.875rem)] leading-tight font-bold">
@@ -284,11 +305,11 @@ const HeroSlide = memo(function HeroSlide({
           <p className="font-jp truncate text-sm text-white/70">{subject.name}</p>
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white/80">
-          {subject.rating.score > 0 && (
+          {rating && rating.score > 0 && (
             <span className="flex items-center gap-1 font-semibold text-amber-300">
-              {subject.rating.score.toFixed(1)}
+              {rating.score.toFixed(1)}
               <span className="i-mingcute-star-fill text-xs" />
-              <span className="font-normal text-white/60">({subject.rating.total})</span>
+              <span className="font-normal text-white/60">({rating.total})</span>
             </span>
           )}
           {meta.map((item) => (
@@ -299,7 +320,7 @@ const HeroSlide = memo(function HeroSlide({
           <p className="line-clamp-3 text-sm leading-relaxed text-white/75">{subject.summary}</p>
         )}
         <div className="flex max-h-6 flex-wrap gap-1.5 overflow-hidden">
-          {subject.tags.slice(0, 6).map((tag) => (
+          {subject.tags?.slice(0, 6).map((tag) => (
             <span
               key={tag.name}
               className="rounded-full bg-white/12 px-2 py-0.5 text-xs text-white/85"
@@ -313,13 +334,22 @@ const HeroSlide = memo(function HeroSlide({
   )
 })
 
-function HeroImage({ src, className }: { src?: string; className?: string }) {
+function HeroImage({
+  src,
+  className,
+  selected,
+}: {
+  src?: string
+  className?: string
+  selected: boolean
+}) {
   if (!src) return <div className={cn('bg-white/10', className)} />
   return (
     <img
       src={src}
       alt=""
       draggable={false}
+      fetchPriority={selected ? 'high' : 'auto'}
       className={className}
       onLoad={(event) => rememberImageDimensions(event.currentTarget)}
     />

@@ -6,18 +6,30 @@ import { createContext, useContext, type ReactNode } from 'react'
 import { createMemoryRouter, Link, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { SubjectType, type Subject } from '../../src/renderer/src/data/types/subject'
-import type { SectionPath } from '../../src/renderer/src/data/types/web'
+import type { SectionPath, TopList } from '../../src/renderer/src/data/types/web'
 import { HomeHero } from '../../src/renderer/src/modules/main/home/home-hero'
 import { otherCache } from '../../src/renderer/src/state/global-var'
 import { userIdAtom } from '../../src/renderer/src/state/session'
 
-const AnimeHeadContext = createContext<Subject[] | undefined>(undefined)
-const pendingImages = new Map<string, Promise<void>>()
+type HeroData = {
+  lists: Partial<Record<SectionPath, TopList[]>>
+  details?: Subject[]
+}
+const HeroDataContext = createContext<HeroData>({ lists: {} })
 
-vi.mock('../../src/renderer/src/modules/main/category/use-trending-subjects', () => ({
-  useTrendingSubjects: (section: SectionPath) => {
-    const animeHead = useContext(AnimeHeadContext)
-    return { heroSubjects: section === 'anime' ? animeHead : [], failed: false }
+vi.mock('../../src/renderer/src/data/hooks/trending-subjects', () => ({
+  useTopListQuery: (section: SectionPath) => ({
+    data: useContext(HeroDataContext).lists[section],
+  }),
+}))
+
+vi.mock('../../src/renderer/src/data/hooks/db/subject', () => ({
+  useSubjectsInfoQuery: ({ subjectIds }: { subjectIds?: string[] }) => {
+    const { details } = useContext(HeroDataContext)
+    const data = subjectIds?.map(
+      (id) => details?.find((subject) => String(subject.id) === id) ?? null,
+    )
+    return { data, isFetching: data?.includes(null) ?? true }
   },
 }))
 
@@ -43,10 +55,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'Image',
     class {
-      src = ''
-
       decode() {
-        return pendingImages.get(this.src) ?? Promise.resolve()
+        return new Promise<void>(() => {})
       }
     },
   )
@@ -57,7 +67,6 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   otherCache.clear()
-  pendingImages.clear()
   localStorage.clear()
 })
 
@@ -92,85 +101,72 @@ function subject(id: number): Subject {
   }
 }
 
-function holdCover(src: string) {
-  let finish!: () => void
-  pendingImages.set(
-    src,
-    new Promise<void>((resolve) => {
-      finish = resolve
-    }),
-  )
-  return finish
+function preview(item: Subject): TopList {
+  const { id, name, name_cn, type, images, rating, nsfw } = item
+  return {
+    SubjectId: String(id),
+    subject: { id, name, nameCN: name_cn, type, images, rating, nsfw },
+  }
 }
 
-function fixture(head: Subject[], userId: string | null = null) {
+function fixture(data: HeroData, userId: string | null = null) {
   const store = createStore()
   store.set(userIdAtom, userId)
   const router = createMemoryRouter([{ path: '/', element: <HomeHero /> }])
-  const page = (subjects: Subject[] | undefined) => (
+  const page = (data: HeroData) => (
     <Provider store={store}>
-      <AnimeHeadContext.Provider value={subjects}>
+      <HeroDataContext.Provider value={data}>
         <RouterProvider router={router} />
-      </AnimeHeadContext.Provider>
+      </HeroDataContext.Provider>
     </Provider>
   )
-  const view = render(page(head))
-  return { ...view, store, setHead: (subjects?: Subject[]) => view.rerender(page(subjects)) }
+  const view = render(page(data))
+  return { ...view, store, setData: (data: HeroData) => view.rerender(page(data)) }
 }
 
 const carouselRole = { name: '热门条目' }
 
-test('keeps the mounted banner until the refreshed list and its covers are ready', async () => {
+test('shows the first rankings while other categories, details, and covers are still loading', () => {
   const first = subject(1)
-  const second = subject(2)
-  const incoming = subject(3)
-  const finishFirst = holdCover(first.images.large)
-  const finishIncoming = holdCover(incoming.images.large)
-  const { container, setHead } = fixture([first, second])
-
-  expect(screen.queryByRole('region', carouselRole)).toBeNull()
-  expect(container.querySelector('[data-slot=skeleton]')).not.toBeNull()
-  await act(async () => finishFirst())
+  const game = { ...subject(2), type: SubjectType.game }
+  const { setData } = fixture({ lists: { anime: [preview(first)] } })
 
   const banner = screen.getByRole('region', carouselRole)
-  setHead()
-  expect(screen.getByRole('region', carouselRole)).toBe(banner)
+  const slide = banner.querySelector('a[href="/subject/1"]')
+  expect(slide?.textContent).toContain('动画热门 #1')
+  expect(slide?.querySelector('img')?.getAttribute('src')).toBe(first.images.large)
 
-  setHead([second, incoming])
+  setData({
+    lists: { anime: [preview(first)], game: [preview(game)] },
+    details: [{ ...first, summary: 'Details after the first paint' }],
+  })
   expect(screen.getByRole('region', carouselRole)).toBe(banner)
-  expect(banner.querySelector('a[href="/subject/2"]')?.textContent).toContain('动画热门 #2')
-  expect(banner.querySelector('a[href="/subject/3"]')).toBeNull()
-  await act(async () => finishIncoming())
-
-  expect(screen.getByRole('region', carouselRole)).toBe(banner)
-  expect(banner.querySelector('a[href="/subject/1"]')).toBeNull()
-  expect(banner.querySelector('a[href="/subject/2"]')?.textContent).toContain('动画热门 #1')
-  const incomingSlide = banner
-    .querySelector('a[href="/subject/3"]')
-    ?.closest<HTMLElement>('[aria-roledescription=slide]')
-  expect(incomingSlide?.style.width).toMatch(/px$/)
+  expect(banner.querySelector('a[href="/subject/1"]')).toBe(slide)
+  expect(slide?.textContent).toContain('Details after the first paint')
+  expect(banner.querySelector('a[href="/subject/2"]')?.textContent).toContain('游戏热门 #1')
 })
 
-test('preloads an updated cover for the same subject', async () => {
-  const original = subject(4)
-  const newCover = '/replacement-cover.jpg'
-  const finishCover = holdCover(newCover)
-  const { setHead } = fixture([original])
-  await act(async () => undefined)
+test('recovers previews from old ID-only caches as details arrive', () => {
+  const item = subject(3)
+  const lists = { anime: [{ SubjectId: '3' }] }
+  const { setData } = fixture({ lists })
 
-  const image = screen.getByRole('region', carouselRole).querySelector('img')
-  setHead([{ ...original, images: { ...original.images, large: newCover } }])
-  expect(image?.getAttribute('src')).toBe(original.images.large)
-  await act(async () => finishCover())
-  expect(image?.getAttribute('src')).toBe(newCover)
+  expect(screen.queryByRole('region', carouselRole)).toBeNull()
+  setData({ lists, details: [item] })
+  expect(screen.getByRole('region', carouselRole).querySelector('img')?.getAttribute('src')).toBe(
+    item.images.large,
+  )
 })
 
-test('clears the retained banner when the account changes', async () => {
-  const { setHead, store } = fixture([subject(5)], '123')
-  await act(async () => undefined)
-  setHead()
-  expect(screen.getByRole('region', carouselRole)).toBeTruthy()
+test('retains the banner during refresh and clears it when the account changes', () => {
+  const item = { ...subject(5), nsfw: true }
+  const { setData, store } = fixture({ lists: { anime: [preview(item)] } }, '123')
+  const banner = screen.getByRole('region', carouselRole)
+  setData({ lists: {} })
+  expect(screen.getByRole('region', carouselRole)).toBe(banner)
 
   act(() => store.set(userIdAtom, null))
+  expect(screen.queryByRole('region', carouselRole)).toBeNull()
+  setData({ lists: { anime: [preview(item)] } })
   expect(screen.queryByRole('region', carouselRole)).toBeNull()
 })
