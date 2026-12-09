@@ -3,7 +3,8 @@ import { session } from 'electron'
 session.defaultSession.webRequest.onBeforeSendHeaders(
   { urls: ['https://*.bgm.tv/*'] },
   (details, callback) => {
-    if (details.url.startsWith('https://bgm.tv/')) {
+    // First-party forms use the document's own Origin and Referer.
+    if (details.resourceType !== 'mainFrame' && details.url.startsWith('https://bgm.tv/')) {
       details.requestHeaders['Referer'] = 'https://bgm.tv/'
       details.requestHeaders['Origin'] = 'https://bgm.tv'
     }

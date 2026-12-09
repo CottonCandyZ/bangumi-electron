@@ -1,5 +1,4 @@
 // 存储有关 api 的 CONFIG
-import { APP_ID, URL_OAUTH_REDIRECT } from './base'
 import { CharacterId, PersonId, SubjectId } from '@renderer/data/types/bgm'
 import { UserInfo } from '@renderer/data/types/user'
 import { getTimestamp } from '@renderer/lib/utils/date'
@@ -13,7 +12,6 @@ export const LOGIN = {
   CAPTCHA: () => `/signup/captcha?${getTimestamp()}`,
   POST_URL: `/FollowTheRabbit`,
   POST_CONTENT_TYPE: 'application/x-www-form-urlencoded',
-  OAUTH_FORM_ULR: `/oauth/authorize?client_id=${APP_ID}&response_type=code&redirect_uri=${URL_OAUTH_REDIRECT}`,
   OAUTH_ACCESS_TOKEN_URL: `/oauth/access_token`,
   OAUTH_ACCESS_TOKEN_STATUS: `/oauth/token_status`,
 }

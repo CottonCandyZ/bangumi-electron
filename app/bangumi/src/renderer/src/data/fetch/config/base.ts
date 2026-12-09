@@ -56,7 +56,7 @@ export const APP_ID = import.meta.env.VITE_APP_ID
 export const APP_SECRET = import.meta.env.VITE_APP_SECRET
 
 /** OAuth 的 Redirect 地址 */
-export const URL_OAUTH_REDIRECT = `${HOST}/dev/app`
+export const URL_OAUTH_REDIRECT = import.meta.env.VITE_OAUTH_REDIRECT_URI || `${HOST}/dev/app`
 
 type WebResponseContext = FetchContext & { response: FetchResponse<unknown> }
 

@@ -7,9 +7,7 @@ import {
   sessionFetch as webFetch,
 } from '@renderer/data/fetch/config/'
 import { insertAccessToken, insertLoginInfo } from '@renderer/data/fetch/db/user'
-import { getTimestamp } from '@renderer/lib/utils/date'
 import { LoginError, LoginErrorCode } from '@renderer/lib/utils/error'
-import { domParser } from '@renderer/lib/utils/parser'
 import { LoginInfo, Token } from '@renderer/data/types/login'
 import { MakeOptional } from '@shared/utils/type'
 import { client } from '@renderer/lib/client'
@@ -20,16 +18,13 @@ import { cleanAccessTokenCache } from '@renderer/data/fetch/session'
 // 1. 我们要要从网页的表单拿到 formHash 和 cookie
 // 2. 使用之前拿到的 cookie 请求得到验证码图片
 // 3. 用 POST 完成登录
-// 4. OAuth 相关的 formHash
-// 5. 获得 OAuth 的 code
-// 6. 使用 code 拿到 key
-// 7. 保存所有信息
+// 4. 让用户在 Bangumi 授权页面完成 OAuth
+// 5. 使用授权码换取令牌并保存
 
 // Many TKS ref: https://github.com/czy0729/Bangumi/blob/master/src/screens/login/v2/index.tsx
 
 const store: {
   formHash?: string | null
-  code?: string | null
   loginInfo?: MakeOptional<LoginInfo, 'id'>
   accessToken?: Token
 } = {}
@@ -71,7 +66,6 @@ export async function prepareWebLoginChallenge() {
     WEB_LOGIN_COOKIE_NAMES.map((name) => client.removeCookie({ url: 'https://bgm.tv', name })),
   )
   store.formHash = undefined
-  store.code = undefined
   store.loginInfo = undefined
   store.accessToken = undefined
   await getLoginFormHash()
@@ -140,54 +134,25 @@ export async function webLogin({ email, password, captcha, savePassword }: webLo
 /**
  * LOGIN STEP 2
  *
- * 获得授权的表单 HASH
+ * 在 Bangumi 的网页中完成授权，使用同一个浏览器会话。
  */
-export async function getOAuthFormHash() {
-  const data = await webFetch(LOGIN.OAUTH_FORM_ULR, {
-    method: 'get',
-    credentials: 'include',
-    parseResponse: (data) => data,
+export async function getOAuthCode() {
+  if (!APP_ID || !APP_SECRET) throw new LoginError('缺少 Bangumi 应用授权配置')
+  const result = await client.authorizeBangumiApp({
+    clientId: APP_ID,
+    redirectUri: URL_OAUTH_REDIRECT,
   })
-  const doc = domParser.parseFromString(data, 'text/html')
-  store.formHash = doc.querySelector('input[name=formhash]')?.getAttribute('value')
-  if (!store.formHash) throw new LoginError('获得授权表单 Hash 失败')
+  if ('error' in result) throw new LoginError(result.error)
+  return result.code
 }
 
 /**
  * LOGIN STEP 3
  *
- * 模拟网页表单提交，获得 Authorization code
- *
- * 这里用了 Hack 的方法来获得，因为如果用浏览器发出，服务器会验证 Referer 字段，
- * 所以在 main 里将 Referer 修改成了 https://bgm.tv/oauth/authorize
- */
-export async function getOAuthCode() {
-  if (!store.formHash) throw new LoginError('未获得 formHash')
-  const { url } = await webFetch.raw(LOGIN.OAUTH_FORM_ULR, {
-    method: 'post',
-    credentials: 'include',
-    headers: {
-      'Content-Type': LOGIN.POST_CONTENT_TYPE,
-    },
-    body: new URLSearchParams({
-      formhash: store.formHash,
-      redirect_uri: '',
-      client_id: APP_ID,
-      submit: '授权',
-    }),
-  })
-  store.code = new URL(url).searchParams.get('code')
-  if (!store.code) throw new LoginError('获取授权 code 失败')
-}
-
-/**
- * LOGIN STEP 4
- *
  * 使用 code 获得 Bearer (Access token)
  */
-export async function getOAuthAccessToken() {
-  if (!store.code) throw new LoginError('获取授权 code 失败')
-  const token = await oauthFetch<Token>(LOGIN.OAUTH_ACCESS_TOKEN_URL, {
+export async function getOAuthAccessToken(code: string) {
+  const token = await webFetch<Token>(LOGIN.OAUTH_ACCESS_TOKEN_URL, {
     method: 'post',
     headers: {
       'Content-Type': LOGIN.POST_CONTENT_TYPE,
@@ -196,9 +161,8 @@ export async function getOAuthAccessToken() {
       grant_type: 'authorization_code',
       client_id: APP_ID,
       client_secret: APP_SECRET,
-      code: store.code,
+      code,
       redirect_uri: URL_OAUTH_REDIRECT,
-      state: getTimestamp().toString(),
     }),
   })
   if (!token.access_token) throw new LoginError('获取 Bearer 失败')
@@ -208,7 +172,7 @@ export async function getOAuthAccessToken() {
 }
 
 /**
- * LOGIN STEP 5
+ * LOGIN STEP 4
  *
  * 保存登录信息
  */

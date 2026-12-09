@@ -3,15 +3,19 @@ import { afterEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   windows: [] as {
     destroyed: boolean
+    session: unknown
     close(): void
-    webContents: { executeJavaScript: unknown; emit(event: string): void }
+    webContents: { executeJavaScript: unknown; emit(event: string, ...args: unknown[]): void }
   }[],
   failSection: '',
   urls: [] as string[],
   challenge: false,
+  oauthError: undefined as string | undefined,
+  writeLog: vi.fn(async () => {}),
 }))
 
 vi.mock('@main/helper', () => ({ getIconPath: () => 'icon.png' }))
+vi.mock('@main/lib/logger', () => ({ appendRendererLog: mocks.writeLog }))
 vi.mock('@main/tipc/_init', () => ({
   t: { procedure: { input: () => ({ action: (handler: unknown) => handler }) } },
 }))
@@ -21,9 +25,16 @@ vi.mock('electron', async () => {
     static getFocusedWindow() {
       return undefined
     }
+    static fromWebContents() {
+      return undefined
+    }
     destroyed = false
+    url = ''
+    session: unknown
     webContents = Object.assign(new EventEmitter(), {
+      getURL: () => this.url,
       executeJavaScript: vi.fn(async (script: string) => {
+        if (script.includes('document.contentType')) return mocks.oauthError
         if (script.startsWith('document.querySelector'))
           return mocks.challenge ? null : '<html>verified anime</html>'
         const section = script.match(/fetch\('\/(\w+)\/browser/)?.[1]
@@ -32,8 +43,9 @@ vi.mock('electron', async () => {
       }),
       setWindowOpenHandler: vi.fn(),
     })
-    constructor() {
+    constructor(options?: { webPreferences?: { session?: unknown } }) {
       super()
+      this.session = options?.webPreferences?.session
       mocks.windows.push(this)
     }
     show() {
@@ -50,6 +62,7 @@ vi.mock('electron', async () => {
       this.emit('closed')
     }
     async loadURL(url: string) {
+      this.url = url
       mocks.urls.push(url)
       queueMicrotask(() => this.webContents.emit('did-finish-load'))
     }
@@ -62,6 +75,8 @@ afterEach(() => {
   mocks.failSection = ''
   mocks.urls.length = 0
   mocks.challenge = false
+  mocks.oauthError = undefined
+  mocks.writeLog.mockClear()
 })
 
 async function verify(sectionPath: string, subjectId?: number, url?: string) {
@@ -154,5 +169,81 @@ test.each(['https://example.com/login', 'http://bgm.tv/login', 'https://bgm.tv:1
   async (url) => {
     await expect(verify('anime', undefined, url)).rejects.toThrow()
     expect(mocks.windows).toHaveLength(0)
+  },
+)
+
+const oauthCallback = 'https://bgm.tv/dev/app'
+const loginSession = {}
+
+async function authorize() {
+  const { oauthIPC } = await import('../../src/main/tipc/oauth')
+  return (
+    oauthIPC.authorizeBangumiApp as unknown as (args: {
+      input: { clientId: string; redirectUri: string }
+      context: { sender: { session: unknown } }
+    }) => Promise<{ code: string } | { error: string }>
+  )({
+    input: { clientId: 'test-app', redirectUri: oauthCallback },
+    context: { sender: { session: loginSession } },
+  })
+}
+
+test('OAuth opens a top-level page in the password login session and waits for consent', async () => {
+  const pending = authorize()
+  await vi.waitFor(() => expect(mocks.windows).toHaveLength(1))
+  const window = mocks.windows[0]
+  expect(window.session).toBe(loginSession)
+  const page = new URL(mocks.urls[0])
+  expect(page.origin + page.pathname).toBe('https://bgm.tv/oauth/authorize')
+  expect(page.searchParams.get('redirect_uri')).toBe(oauthCallback)
+  const state = page.searchParams.get('state')
+  expect(state).toBeTruthy()
+
+  for (const url of ['https://bgm.tv/login', 'https://challenges.cloudflare.com/challenge']) {
+    const navigating = { url, preventDefault: vi.fn() }
+    window.webContents.emit('will-navigate', navigating)
+    expect(navigating.preventDefault).not.toHaveBeenCalled()
+    window.webContents.emit('did-finish-load')
+  }
+  const callback = { url: oauthCallback + '?code=granted&state=' + state, preventDefault: vi.fn() }
+  window.webContents.emit('will-redirect', { ...callback, isMainFrame: false })
+  expect(window.destroyed).toBe(false)
+  window.webContents.emit('will-redirect', { ...callback, isMainFrame: true })
+  await expect(pending).resolves.toEqual({ code: 'granted' })
+  expect(callback.preventDefault).toHaveBeenCalledTimes(1)
+  expect(window.destroyed).toBe(true)
+})
+
+test('OAuth window rejects an unexpected state and can reopen after cancellation', async () => {
+  const cancelled = authorize()
+  await vi.waitFor(() => expect(mocks.windows).toHaveLength(1))
+  mocks.windows[0].close()
+  await expect(cancelled).resolves.toEqual({ error: 'Bangumi 授权已取消。' })
+
+  const pending = authorize()
+  await vi.waitFor(() => expect(mocks.windows).toHaveLength(2))
+  const callback = {
+    url: oauthCallback + '?code=granted&state=unexpected',
+    preventDefault: vi.fn(),
+  }
+  mocks.windows[1].webContents.emit('will-redirect', { ...callback, isMainFrame: true })
+  await expect(pending).resolves.toEqual({ error: 'Bangumi 授权回调校验失败，请重试。' })
+  expect(callback.preventDefault).toHaveBeenCalledOnce()
+})
+
+test.each(['invalid_uri', 'redirect_uri_mismatch'])(
+  'OAuth configuration error %s is logged and returned as a generic authorization failure',
+  async (error) => {
+    mocks.oauthError = error
+    await expect(authorize()).resolves.toEqual({
+      error: 'Bangumi 应用授权暂不可用。',
+    })
+    expect(mocks.writeLog).toHaveBeenCalledExactlyOnceWith({
+      level: 'warn',
+      scope: 'oauth',
+      message: 'Bangumi rejected the configured OAuth redirect URI',
+      data: { reason: error },
+    })
+    expect(mocks.windows[0].destroyed).toBe(true)
   },
 )

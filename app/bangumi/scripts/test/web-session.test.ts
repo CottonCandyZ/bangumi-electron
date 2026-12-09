@@ -11,7 +11,12 @@ import * as webAccess from '../../src/renderer/src/data/fetch/config/web-access'
 import * as config from '../../src/renderer/src/data/fetch/config'
 import * as session from '../../src/renderer/src/data/fetch/session'
 import * as login from '../../src/renderer/src/data/fetch/web/login'
-import { AuthError } from '../../src/renderer/src/lib/utils/error'
+import { AuthError, LoginError } from '../../src/renderer/src/lib/utils/error'
+
+vi.hoisted(() => {
+  vi.stubEnv('VITE_APP_ID', 'test-app')
+  vi.stubEnv('VITE_APP_SECRET', 'test-secret')
+})
 
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -19,8 +24,9 @@ const mocks = vi.hoisted(() => ({
   insertAccessToken: vi.fn(),
   removeCookie: vi.fn(),
   collectionActivate: vi.fn(),
+  collectionSync: vi.fn(),
   verify: vi.fn(),
-  parseHTML: vi.fn(),
+  authorize: vi.fn(),
 }))
 vi.mock('ofetch', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ofetch')>()
@@ -35,10 +41,11 @@ vi.mock('@renderer/lib/client', () => ({
   client: {
     removeCookie: mocks.removeCookie,
     collectionActivate: mocks.collectionActivate,
+    collectionSync: mocks.collectionSync,
     requestBangumiWebVerification: mocks.verify,
+    authorizeBangumiApp: mocks.authorize,
   },
 }))
-vi.mock('@renderer/lib/utils/parser', () => ({ domParser: { parseFromString: mocks.parseHTML } }))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -204,26 +211,52 @@ function challenge(status = 403) {
   return new Response(challengeHTML, { status, headers: { 'content-type': 'text/html' } })
 }
 
-test.each([200, 403, 503])(
-  'OAuth form challenge (%s) opens verification and resumes before parsing the hash',
-  async (status) => {
-    fixture()
-    const form = '<input name="formhash" value="oauth-hash">'
-    mocks.fetch.mockResolvedValueOnce(challenge(status)).mockResolvedValueOnce(new Response(form))
-    mocks.verify.mockResolvedValue({})
-    mocks.parseHTML.mockImplementation((html: string) => ({
-      querySelector: () => (html === form ? { getAttribute: () => 'oauth-hash' } : null),
-    }))
-    await expect(login.getOAuthFormHash()).resolves.toBeUndefined()
-    expect(mocks.parseHTML).toHaveBeenCalledExactlyOnceWith(form, 'text/html')
-    expect(mocks.verify).toHaveBeenCalledExactlyOnceWith({
-      url: expect.stringContaining('https://bgm.tv/oauth/authorize?'),
-    })
-    expect(mocks.fetch).toHaveBeenCalledTimes(2)
-    expect(mocks.removeCookie).not.toHaveBeenCalled()
-    expect(webAccess.isWebVerificationRequired()).toBe(false)
-  },
-)
+test('password login exchanges the browser authorization code with the same redirect URI', async () => {
+  fixture()
+  const loggedIn = new Response('logged in')
+  Object.defineProperty(loggedIn, 'redirected', { value: true })
+  mocks.fetch
+    .mockResolvedValueOnce(new Response('<input type="hidden" name="formhash" value="login-hash">'))
+    .mockResolvedValueOnce(new Response('captcha', { headers: { 'content-type': 'image/png' } }))
+    .mockResolvedValueOnce(loggedIn)
+    .mockResolvedValueOnce(Response.json({ access_token: 'new-token', user_id: 42 }))
+  mocks.authorize.mockResolvedValue({ code: 'authorized-code' })
+  const captcha = await login.prepareWebLoginChallenge()
+  URL.revokeObjectURL(captcha)
+  await login.webLogin({
+    email: 'test@example.com',
+    password: 'test-password',
+    captcha: '12345',
+    savePassword: false,
+  })
+  const code = await login.getOAuthCode()
+  await login.getOAuthAccessToken(code)
+  await expect(login.save()).resolves.toBe(42)
+
+  expect(mocks.authorize).toHaveBeenCalledExactlyOnceWith({
+    clientId: 'test-app',
+    redirectUri: config.URL_OAUTH_REDIRECT,
+  })
+  const requestedPaths = mocks.fetch.mock.calls.map(([url]) => new URL(url).pathname)
+  expect(requestedPaths).toEqual([
+    '/login',
+    '/signup/captcha',
+    '/FollowTheRabbit',
+    '/oauth/access_token',
+  ])
+  const [, options] = mocks.fetch.mock.lastCall!
+  expect(options.body.get('code')).toBe('authorized-code')
+  expect(options.body.get('redirect_uri')).toBe(config.URL_OAUTH_REDIRECT)
+  expect(mocks.collectionActivate).toHaveBeenCalledExactlyOnceWith({ userId: 42 })
+})
+
+test('authorization cancellation leaves the previously active account in place', async () => {
+  fixture()
+  mocks.authorize.mockResolvedValue({ error: 'Bangumi 授权已取消。' })
+  await expect(login.getOAuthCode()).rejects.toThrow(new LoginError('Bangumi 授权已取消。'))
+  expect(mocks.fetch).not.toHaveBeenCalled()
+  expect(mocks.collectionActivate).not.toHaveBeenCalled()
+})
 
 test('captcha challenge returned as a successful HTML blob is verified before creating its URL', async () => {
   fixture()
@@ -348,14 +381,13 @@ test('aborting during verification prevents replaying the original action', asyn
   expect(mocks.fetch).toHaveBeenCalledTimes(1)
 })
 
-test('passive CF scripts and ordinary missing OAuth form hashes never open verification', async () => {
+test('passive CF scripts and ordinary missing login form hashes never open verification', async () => {
   fixture()
   const html = '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>'
   mocks.fetch.mockImplementation(
     async () => new Response(html, { headers: { 'content-type': 'text/html' } }),
   )
-  mocks.parseHTML.mockReturnValue({ querySelector: () => null })
-  await expect(login.getOAuthFormHash()).rejects.toThrow('获得授权表单 Hash 失败')
+  await expect(login.getLoginFormHash()).rejects.toThrow('没找着 formHash')
   expect(mocks.verify).not.toHaveBeenCalled()
   expect(webAccess.isWebVerificationRequired()).toBe(false)
 })

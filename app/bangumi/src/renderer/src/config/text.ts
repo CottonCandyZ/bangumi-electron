@@ -1,11 +1,10 @@
 export const TEXT_CONFIG = {
   LOGIN_STEP: {
-    START_LOGIN: '正在登录...',
-    WEB_VERIFY_SUCCESS: '网页验证成功 (1/5)',
-    GET_AUTH_FORM_SUCCESS: '获取授权表单成功 (2/5)',
-    GET_AUTH_CODE_SUCCESS: '获得授权 Code 成功 (3/5)',
-    GET_AUTH_SECRET_SUCCESS: '获得授权 secret 成功 (4/5)',
-    LOGIN_SUCCESS: '登录成功 (5/5)',
+    START_LOGIN: '正在登录 Bangumi',
+    WAIT_FOR_AUTHORIZATION: '请在 Bangumi 弹窗中确认授权',
+    EXCHANGING_CODE: '正在获取访问令牌',
+    SAVING_SESSION: '正在保存登录信息',
+    LOGIN_SUCCESS: '登录成功',
   },
   LOGIN_DIALOG: {
     TITLE: '登录',
@@ -14,8 +13,8 @@ export const TEXT_CONFIG = {
       DESCRIPTION: '请确认账号密码并填写验证码，重新登录后会自动恢复会话。',
     },
     STEP_EXPLAIN: {
-      TITLE: '登录将模拟网页版来实现，会执行五个步骤：',
-      STEP: ['模拟网页完成登录获得 cookie', '获取授权码的表单', '授权', '获取 token', '保存信息'],
+      TITLE: '登录和授权流程',
+      STEP: ['登录 Bangumi', '在网页窗口确认授权', '获取访问令牌', '保存登录信息'],
     },
   },
   LOGIN_FORM_TITLE: {
