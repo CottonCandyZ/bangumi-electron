@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Read",
+      "Edit",
+      "Write",
+      "Bash",
+      "PowerShell",
+      "Glob",
+      "Grep",
+      "WebFetch",
+      "WebSearch",
+      "NotebookEdit",
+      "Agent",
+      "Skill",
+      "mcp__*"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"console.error('Anthropic/Claude use is not permitted by this repository maintainer policy. See CLAUDE.md.'); process.exit(2)\"",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"console.error('Anthropic/Claude use is not permitted by this repository maintainer policy. See CLAUDE.md.'); process.exit(2)\"",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}
