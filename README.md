@@ -6,6 +6,10 @@
 > [!NOTE]
 > 这是一个仍处在早期开发阶段的应用~ 已开放 [beta release](https://github.com/CottonCandyZ/bangumi-electron/releases)
 
+[![Anthropic Claude: Opted Out](https://img.shields.io/badge/Anthropic_Claude-Opted_Out-dc2626.svg)](CLAUDE.md)
+
+本项目声明退出 Anthropic / Claude 的抓取、索引、训练和辅助开发；贡献者请勿将项目内容提交给这些服务。具体政策及 Claude Code 拦截配置见 [CLAUDE.md](CLAUDE.md)，现有 AGPL 许可继续适用。
+
 ## 这是什么？
 
 这是一个 [bgm.tv](https://bgm.tv) 的桌面客户端，目标是做一个好看又好用的收藏整理工具，包括但不限于动画、游戏、电视剧、音乐、图书的进度管理。
