@@ -13,5 +13,3 @@ These controls apply to Claude Code sessions that load the repository settings. 
 ## License
 
 This is a maintainer usage and contribution policy, not an additional restriction on the [AGPL-3.0 license](LICENSE). Existing license grants and third-party notices remain in effect.
-
-Background: [V2EX topic](https://www.v2ex.com/t/1266216).
